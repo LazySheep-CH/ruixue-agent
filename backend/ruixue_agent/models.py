@@ -44,6 +44,12 @@ def create_model(name: str, **overrides) -> BaseChatModel:
             # 配置里写了 temperature 才传 —— 没写就沿用服务端默认,不擅自改线上行为
             if "temperature" in model:
                 params["temperature"] = model["temperature"]
+            # 供应商特有的参数原样透传。自部署模型经常需要这个:比如 vLLM 上的
+            # Qwen3 默认开思考模式,要靠 extra_body 里的 chat_template_kwargs 关掉,
+            # 不关的话每次调用先吐一大段推理,token 量翻几倍。
+            for key in ("extra_body", "model_kwargs"):
+                if key in model:
+                    params[key] = model[key]
             params.update(overrides)  # 调用方显式指定的优先级最高
             return cls(**params)
     raise Exception(
