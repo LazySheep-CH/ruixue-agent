@@ -1,55 +1,27 @@
+# Local settings
+.env
+.env.*
+!.env.example
+!.env.prod.example
+.idea/
+.DS_Store
+
 # Python
+.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 .pytest_tmp/
 .ruff_cache/
 
-# 虚拟环境
-.venv/
-
-# 密钥:绝不提交!只提交 .env.example 模板
-.env
-
-
-# 模型权重(几个 G,由 sentence-transformers 自己缓存)
-
-# 视频/截图分析工具的临时产物,不进仓库
-.codex-video-frames/
-
-# impeccable-ignore-start
-# 本地设计审查产物；共享设计规范保留在 .impeccable/design.json
-.impeccable/config.local.json
-.impeccable/hook.cache.json
-.impeccable/hook.pending.json
-.impeccable/*.png
-.impeccable/live/server.json
-.impeccable/live/sessions/
-.impeccable/live/previews/
-.impeccable/live/annotations/
-.impeccable/live/cache/
-.impeccable/live/manual-edit-apply-transaction.json
-.impeccable/live/manual-edit-events.jsonl
-.impeccable/live/manual-edit-evidence/
-.impeccable/live/pending-manual-edits.json
-.impeccable/live/deferred-svelte-component-accepts.json
-.impeccable/live/*.png
-# impeccable-ignore-end
-
-
-# 生产密钥与证书:绝不提交
-docker/.env.prod
+# Deployment
 docker/nginx/certs/
 docker/nginx/www/
 
-# 其他工具的工作目录(含 node_modules),不进本仓库
-.codex-work/
-
-
-# 个人工作文档,不入库
+# Local files
 docs/private/
-# 本地产物与外部工具目录,不入库
 outputs/
+.codex-video-frames/
+.codex-work/
 .impeccable/
 design-system/
-.idea/

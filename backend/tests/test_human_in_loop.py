@@ -79,7 +79,7 @@ def client(monkeypatch):
         checkpointer=InMemorySaver(),
         middleware=[HumanInTheLoopMiddleware(interrupt_on={"delegate_to_expert": True})],
     )
-    monkeypatch.setattr(main_mod, "_agent", agent)
+    monkeypatch.setattr(main_mod.app.state, "agent", agent, raising=False)
     return TestClient(main_mod.app)
 
 
@@ -122,5 +122,5 @@ def test_resume_is_namespaced_per_user(client, monkeypatch):
     )
 
     # alice 的线程状态必须仍停在"待批准" —— 说明 bob 根本碰不到它
-    state = main_mod._agent.get_state({"configurable": {"thread_id": "alice:t1"}})
+    state = client.app.state.agent.get_state({"configurable": {"thread_id": "alice:t1"}})
     assert state.interrupts, "alice 的待批准操作被别的用户消费了 —— 越权!"

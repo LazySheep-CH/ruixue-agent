@@ -1,8 +1,4 @@
-"""认证路由:注册 / 登录 / 查当前用户。
-
-放在 routes/ 而不是塞进 main.py:main 是装配入口,路由按领域分文件,
-将来加"会话历史""设置"等路由各占一个文件,不会让 main 膨胀成几千行。
-"""
+"""注册、登录和当前用户。"""
 
 from __future__ import annotations
 
@@ -36,7 +32,6 @@ def register(body: Credentials) -> TokenResponse:
     try:
         user = create_user(body.username, body.password)
     except UserError as e:
-        # 409 Conflict:资源冲突(用户名已被占用),比笼统的 400 更准确
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
     return TokenResponse(
         access_token=create_access_token(user.id, user.username), username=user.username

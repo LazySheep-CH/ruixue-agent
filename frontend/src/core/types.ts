@@ -1,6 +1,3 @@
-/** 领域类型:一处定义,全站共用。 */
-
-/** agent 调用过的一个工具(用于"让用户看见它在做什么")。 */
 export interface ToolRun {
   name: string;
   done: boolean;
@@ -29,7 +26,7 @@ export interface Thread {
   createdAt: number;
 }
 
-/** 后端 SSE 推送的事件(见 ruixue_app/main.py 的 /chat/stream)。 */
+/** 后端 SSE 推送的事件(见 ruixue_app/routes/chat.py 的 /chat/stream)。 */
 export type StreamEvent =
   | { type: "thinking"; text: string }
   | { type: "answer"; text: string }

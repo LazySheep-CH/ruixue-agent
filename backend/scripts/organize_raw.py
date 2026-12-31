@@ -1,12 +1,4 @@
-"""把源 PDF 按类型归类 + 规范文件名 → data/raw/{literature,standards,uncertain}/。
-
-默认 dry-run 只报告分类结果,不动文件;加 --execute 才真正复制。
-可重复运行(幂等):以 sha256 去重,已在清单里的跳过 → 以后新增文件直接再跑即可。
-
-用法:
-  预演:  uv run python scripts/organize_raw.py
-  执行:  uv run python scripts/organize_raw.py --execute
-"""
+"""按类型整理 PDF，默认只预览。加 --execute 后按文件内容去重并复制。"""
 
 from __future__ import annotations
 
@@ -24,10 +16,11 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 def _ext(p: Path) -> str:
     r"""Windows 长路径(>260字符)绕过:加 \\?\ 扩展长度前缀。"""
+    if os.name != "nt":
+        return str(p)
     return "\\\\?\\" + str(p)
 
 
-SRC = Path(r"D:/LLM_RuiXue/RuiXue-Intelligent-Mulch-System/storage/data/raw/literature/mulch-pdf")
 DST = Path(__file__).resolve().parent.parent / "data" / "raw"
 MANIFEST = DST / "raw_manifest.jsonl"
 
@@ -151,6 +144,7 @@ def sha256_of(path: Path) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--source", type=Path, help="含 PDF 的源目录")
     ap.add_argument("--execute", action="store_true", help="真正复制文件;默认只预演")
     ap.add_argument(
         "--filter-lang", action="store_true", help="对已复制文件按内容过滤语言,英文移出"
@@ -161,7 +155,12 @@ def main() -> None:
         reclassify_language()
         return
 
-    pdfs = sorted(SRC.rglob("*.pdf"))
+    if not args.source or not args.source.is_dir():
+        ap.error("请用 --source 指定 PDF 源目录")
+    source = args.source.resolve()
+    if source == DST or source in DST.parents:
+        ap.error("源目录不能包含输出目录 data/raw")
+    pdfs = sorted(source.rglob("*.pdf"))
     buckets: dict[str, list[Path]] = {
         "literature": [],
         "standards": [],
@@ -224,7 +223,7 @@ def main() -> None:
                             "uncertain": "待定",
                         }[cat],
                         "original_filename": p.name,
-                        "sanitized_filename": new_name,
+                        "sanitized_filename": dest.name,
                         "source_path": str(p),
                         "size_bytes": os.stat(_ext(p)).st_size,
                     },

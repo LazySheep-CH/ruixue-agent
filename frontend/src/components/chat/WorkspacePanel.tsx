@@ -6,14 +6,12 @@ import {
   ChevronRight,
   CircleDot,
   FileText,
-  Layers3,
   MessageSquareText,
   X,
 } from "lucide-react";
 import { AnimatePresence, m } from "motion/react";
 
 import type { Message } from "~/core/types";
-
 
 const inspectorTransition = { type: "spring" as const, stiffness: 390, damping: 36, mass: 0.85 };
 
