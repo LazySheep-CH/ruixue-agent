@@ -1,107 +1,65 @@
-# 瑞雪智能体（ruixue-agent）
+# 瑞雪（ruixue-agent）
 
-[![CI](https://github.com/LazySheep-CH/ruixue-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/LazySheep-CH/ruixue-agent/actions/workflows/ci.yml)
+瑞雪用来查农用地膜的论文和标准，回答里会标出文献出处。有田间试验数据的话，可以上传 CSV，看看降解率、拉伸强度的实测值和模型预测差多少。
 
-地膜领域的中文智能体。用自然语言提问（选膜、性能、田间问题、标准条文），
-提问由 agent 循环处理，模型决定调用知识检索、环境数据查询还是性能预测，答案带引用出处。
-后端 FastAPI + LangChain，前端 Next.js。
+> 吐丝期过后，铺普通黑膜的地块，膜下温度高几度？
 
-语料整理了 1,500 多篇文献和标准。在 338 题评测集上做过检索评测，Recall@1 是 0.769；
-另外有一套 agent 端到端评测和五百多个自动化测试。
-指标明细和评测方法在 [docs/评测方法.md](docs/评测方法.md) 和 [docs/Agent评测方法.md](docs/Agent评测方法.md)。
+这是[评测集](docs/评测方法.md)里的一道题。那次检索除了找到写明温差的原文，还找到了近十段同样在讲地温的文字。重排模型给这几段打了 0.92 到 0.98 分，却没有一段能回答“高几度”。
 
-## 架构
+后来就没再拿重排分数自动标答案。换标注方法、试查询改写的过程都记在[检索实验记录](docs/检索优化记录.md)里。
 
-代码分两个包：ruixue_agent 是 agent 框架本身，不依赖 HTTP；ruixue_app 是 FastAPI 服务层，
-依赖前者。这样以后要接飞书或 CLI，只用在 app 侧加适配，agent 逻辑不动。
+---
 
-```
-backend/
-├── ruixue_agent/     agent 框架：工具、检索(rag)、记忆、预测、评测
-├── ruixue_app/       FastAPI 服务层：接口、认证、运行记录
-├── tests/ scripts/ config/
-frontend/             Next.js 聊天界面
-docker/               compose 编排 + nginx
-```
+仓库不含原始文献、评测集、县级环境数据和预测模型权重。启动后可以在网页上传自己的 PDF，批量导入见[操作手册](docs/操作手册.md)。
 
-完整目录和一次请求的路径见 [docs/架构说明.md](docs/架构说明.md)。
+<details>
+<summary>本地运行</summary>
 
-几个设计上的决定（详细取舍见 [DECISIONS.md](DECISIONS.md)）：
+需要 Python 3.11+、uv、Docker Compose 和 Node.js。当前分支锁定了 CUDA 12.6 版 PyTorch，适用于 Linux 和 Windows。
 
-- 文本只存 PostgreSQL，Milvus 只放向量。PG 丢了要重跑 5 小时解析，Milvus 丢了几分钟重建，
-  所以备份只备 PG。
-- 检索用子块（短，容易命中），命中后返回父块（长，上下文全）给大模型。
-- 检索到的材料强制带出处和年份，答案里的数字要和原文一致，检不到就说没有。
-- agent 不绑 HTTP 请求，跑在后台线程池，用户断开连接后任务继续执行并写入数据库。
+从仓库根目录执行，已有配置文件可跳过复制。
 
-## 数据流
-
-```
-PDF -MinerU-> 解析结果 -清洗/去重/分块-> PostgreSQL(全部数据)
-                                          |
-                              embed ------+--> Milvus(向量索引)
-
-提问 -> 向量+BM25 检索 -> RRF 融合 -> 重排 -> 取父块正文 -> 生成带引用答案
+```sh
+cp .env.example .env
+cp docker/.env.example docker/.env
+cp backend/config/config.example.yaml backend/config/config.yaml
 ```
 
-## 快速开始
+在根目录的 `.env` 填入 `DEEPSEEK_API_KEY`，然后启动后端。
 
-```bash
-# 1. 依赖（Python 都在 backend/ 下）
-cd backend && uv sync
-
-# 2. 配置，模型 key 走环境变量
-cp config/config.example.yaml config/config.yaml
-export DEEPSEEK_API_KEY=你的key
-
-# 3. 起基础设施（PostgreSQL + Milvus）
-cd ../docker && cp .env.example .env && docker compose up -d && cd ../backend
-
-# 4. 建库
+```sh
+(cd docker && docker compose up -d --wait)
+cd backend
+uv sync --locked
 uv run alembic -c ruixue_agent/persistence/migrations/alembic.ini upgrade head
-
-# 5. 测试
-uv run pytest
-
-# 6. 起服务，API 文档在 http://127.0.0.1:8000/docs
-uv run uvicorn ruixue_app.main:app --reload
-
-# 7. 另开一个终端起前端，浏览器开 http://127.0.0.1:3000
-cd frontend && npm install && npm run dev
+uv run uvicorn ruixue_app.main:app --env-file ../docker/.env --reload
 ```
 
-入库、灌向量、评测的完整流程见 [docs/操作手册.md](docs/操作手册.md)。
+另开终端，从仓库根目录启动前端。
 
-## 文档
+```sh
+cd frontend
+npm ci
+npm run dev
+```
 
-- [docs/架构说明.md](docs/架构说明.md) 目录结构和请求路径
-- [docs/自部署模型实测.md](docs/自部署模型实测.md) 本地 Qwen3-8B 和 API 的对比实测
-- [docs/评测方法.md](docs/评测方法.md) 检索评测方法
-- [docs/Agent评测方法.md](docs/Agent评测方法.md) agent 评测方法
-- [docs/运维手册.md](docs/运维手册.md) 部署、备份恢复、容量、排查
-- [docs/操作手册.md](docs/操作手册.md) 从 PDF 到可检索的脚本流程
-- [DECISIONS.md](DECISIONS.md) 技术决策记录
-- [docs/数据来源.md](docs/数据来源.md) 领域参数的出处
+打开 [localhost:3000](http://localhost:3000) 注册账号。后端接口见 [localhost:8000/docs](http://localhost:8000/docs)。
 
-## 已知问题
+</details>
 
-- 评测 rf02 稳定失败：用户问题带错误前提时 agent 不会先纠正 [#20](https://github.com/LazySheep-CH/ruixue-agent/issues/20)
-- 嵌入模型每个 worker 各载一份，内存是扩容瓶颈 [#21](https://github.com/LazySheep-CH/ruixue-agent/issues/21)
+<details>
+<summary>检索结果（338 题）</summary>
 
-其余见 [issues](https://github.com/LazySheep-CH/ruixue-agent/issues)。
+其中 48 道题在库里没有答案，用于测试拒答。其余 290 道题用于计算检索指标。
 
-## 后面想做的
+| 检索方式 | Recall@1 |
+| --- | ---: |
+| 向量检索 | 0.593 |
+| 向量检索 + BM25 | 0.631 |
+| 向量检索 + BM25 + 重排 | 0.769 |
 
-- [ ] 嵌入/重排抽成独立服务，worker 不再受内存限制
-- [ ] 真实用户 query 日志回流，重建口语化评测集
-- [ ] HTTPS（模板已备好，等证书）
-- [ ] 飞书接入
+重排后的 Recall@10 为 0.979，MRR 为 0.849。实现见 [retriever.py](backend/ruixue_agent/rag/retriever.py)。
 
-## 技术栈
+</details>
 
-Python 3.11 / PostgreSQL 17 / Milvus 2.6 / SQLAlchemy + Alembic /
-sentence-transformers(bge) / jieba / uv / Next.js
-
-## 协议
-
-MIT，见 [LICENSE](LICENSE)。
+[预测模型](docs/预测模型工程化方案.md) · [架构说明](docs/架构说明.md) · [部署](docs/运维手册.md) · [MIT](LICENSE)
