@@ -2,7 +2,6 @@
 
 import {
   ArrowRight,
-  ChevronRight,
   CircleAlert,
   Copy,
   FileDown,

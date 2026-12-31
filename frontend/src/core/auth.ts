@@ -1,10 +1,3 @@
-/** 认证:注册 / 登录 / 令牌存取。
- *
- * 令牌存 localStorage:实现简单、刷新不丢。
- * (更安全的做法是 httpOnly Cookie —— 能防 XSS 读取令牌,但需要后端配合设置
- *  Cookie 与 CSRF 防护。当前阶段先用 localStorage,已在 README 标注为待办。)
- */
-
 const TOKEN_KEY = "ruixue_token";
 const NAME_KEY = "ruixue_username";
 const BASE = "/api";
@@ -66,7 +59,7 @@ export async function submitCredentials(
   return data;
 }
 
-/** 校验本地令牌是否仍有效(过期/被改 → false)。 */
+// 网络异常时保留本地登录态。
 export type TokenStatus = "valid" | "invalid" | "unreachable";
 
 export async function verifyToken(): Promise<TokenStatus> {
