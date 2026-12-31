@@ -16,7 +16,3 @@ def load_config(config_path: Path = CONFIG_PATH) -> dict:
             if isinstance(v, str) and v.startswith("$"):
                 model[k] = os.environ[v[1:]]
     return data
-
-
-if __name__ == "__main__":
-    print(load_config())
