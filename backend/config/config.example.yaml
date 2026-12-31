@@ -9,10 +9,8 @@ models:
     base_url: https://api.deepseek.com/v1
     api_key: $DEEPSEEK_API_KEY
     class: langchain_deepseek:ChatDeepSeek
-  # 自部署模型(可选):vLLM 暴露 OpenAI 兼容接口,改这一段就能接,代码不用动。
-  # extra_body 是给供应商特有参数留的口子。Qwen3 是混合推理模型,默认开思考,
-  # 关掉的话工具调用能力会明显下降(实测 multi_tool 从 5/5 掉到 2/5),
-  # 所以这里演示的是保留思考、只把参数透传下去的写法。
+
+  # vLLM 示例。模型对比结果见 docs/自部署模型实测.md。
   # - name: qwen3-8b-local
   #   model: qwen3-8b-local
   #   base_url: http://127.0.0.1:8100/v1
@@ -23,11 +21,8 @@ models:
   #   extra_body:
   #     chat_template_kwargs:
   #       enable_thinking: true
-# ── MCP:接入外部工具(可选)────────────────────────────────────
-# MCP 是让 agent 使用【外部工具】的开放协议:工具不必写进本仓库,
-# 第三方或你自己的其他服务按协议暴露能力,这里配一下就能用 ——
-# "加工具"从改代码变成改配置。
-# 不写这一段 = 不启用(零开销);配了但连不上 = 只记日志、少几个工具,主流程照常。
+
+# 可选的外部工具。连接失败时仍可使用内置工具。
 # mcp:
 #   servers:
 #     filesystem:                    # 本地进程型

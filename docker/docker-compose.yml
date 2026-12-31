@@ -1,42 +1,4 @@
-# 瑞雪地膜 Agent(MVP)—— 基础设施(Infrastructure as Code)
-#
-# 这个文件是【配置=代码】,必须进 git:换台机器 git clone + docker compose up 就能复现整套环境。
-# 数据卷用【Docker 命名卷】,不落在项目目录里 —— 数据不该污染代码库。
-#
-# ⚠ 命名隔离:这台机器上有老项目 ruixue-platform / ruixue-rag / ruixue-postgres 等容器,
-#   全都用 ruixue- 前缀。我们统一用 rxmvp- 前缀 + 显式 name: ruixue-mvp,
-#   保证容器名/卷名/网络名都不和老项目撞车(踩过:container_name 撞了 → PG 起不来)。
-
-#
-# 用法(在本目录):
-#   docker compose up -d          起全套
-#   docker compose ps             看状态
-#   docker compose logs -f milvus 看日志
-#   docker compose down           停(数据保留)
-#   docker compose down -v        停 + 删数据(慎用)
-#
-# ── 为什么 Milvus 要三个容器 ──
-# Milvus 是【存储与计算分离】架构(和 Snowflake/ClickHouse 同思路,这也是它能扩到亿级的原因):
-#   etcd   元数据:有哪些 collection、字段定义、索引类型   —— "图书馆的目录卡片柜"
-#   minio  真数据:向量文件、索引文件(几个 G)             —— "书库"
-#   milvus 计算:接查询、算相似度
-# 代价:哪怕单机版也得带着这两个依赖。
-#
-# ── 职责分工(企业标准:数据是资产,索引是派生物)──
-#   PostgreSQL  【数据 = source of truth】文档元数据、块文本、父子关系
-#                 → 要可靠、可查、有事务、能备份;删文档能级联删块(外键约束)
-#   Milvus      【索引 = 可随时重建】只存 chunk_id + 向量 + 少量过滤标量
-#                 → Milvus 是内存型,千万级时用它存大文本 = 拿最贵的存储放不需要向量检索的东西
-#
-# 为什么不让 Milvus 存文本:那样它既是索引又是数据源 —— 重建索引时数据就丢了。
-# 为什么不用 JSON 文件当数据库:没事务、没并发控制、没查询能力、多机不能共享,
-#                               而且千万级 = 一千万个文件。
-#
-# 未来:Redis(等真有并发查询要缓存/分布式队列时)、MinIO 存原始PDF(多机部署时必须;
-#       现在 PDF 是冷数据、单机文件系统够 —— 这是【明确的技术债】,不是"不需要")。
-
-# compose 项目名 → 决定卷名前缀(ruixue-mvp_postgres_data)。
-# 不写的话默认取目录名 "docker" → 卷叫 docker_xxx,毫无意义且可能和别的项目撞。
+# 项目名决定已有数据卷的前缀。
 name: ruixue-mvp
 
 services:
@@ -47,11 +9,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-      # 中文排序/比较规则
       POSTGRES_INITDB_ARGS: "--encoding=UTF8"
     ports:
-      # 只绑回环地址:数据库端口给本机开发用,【绝不能对公网开】。
-      # 写成 "5432:5432" 是绑 0.0.0.0 —— 服务器有公网 IP 时,全世界都能连你的库。
       - "127.0.0.1:${POSTGRES_PORT}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -61,16 +20,11 @@ services:
       timeout: 5s
       retries: 5
 
-  # Redis:多 worker 之间的【共享状态】。
-  # 为什么必须有:限流计数与用量配额若存在各自进程的内存里,4 个 worker 就等于
-  # 限额×4 —— 限流形同虚设,配额也管不住。共享存储是单机多 worker 的前提。
   redis:
     container_name: rxmvp-redis
     image: redis:7-alpine
     ports:
-      # 同 PG:只绑回环。Redis 默认无密码,暴露到公网等于把配额和限流拱手让人。
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    # appendonly:配额是"花掉多少钱"的账,重启不能归零
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -104,7 +58,6 @@ services:
       MINIO_ACCESS_KEY: minioadmin
       MINIO_SECRET_KEY: minioadmin
     ports:
-      # 只绑回环(默认账号 minioadmin/minioadmin,暴露到公网就是白送)。
       - "127.0.0.1:${MINIO_API_PORT}:9000"
       - "127.0.0.1:${MINIO_CONSOLE_PORT}:9001"
     volumes:
@@ -135,14 +88,12 @@ services:
       timeout: 20s
       retries: 3
     ports:
-      # 只绑回环:Milvus 默认不鉴权,谁连上谁就能读走全部向量。
       - "127.0.0.1:${MILVUS_PORT}:19530"       # 客户端连这个
       - "127.0.0.1:${MILVUS_WEBUI_PORT}:9091"  # WebUI / 健康检查
     depends_on:
       - etcd
       - minio
 
-# 命名卷:数据由 Docker 管理,不落在项目目录 → 不会污染 git
 volumes:
   postgres_data:
   redis_data:
