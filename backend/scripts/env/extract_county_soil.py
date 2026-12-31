@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +21,7 @@ import pandas as pd
 import rasterio
 
 ROOT = Path(__file__).resolve().parents[2]
-TIF_DIR = Path(r"D:\soilgrids-app\data\china")
+TIF_DIR = Path(os.getenv("SOILGRIDS_DIR", ROOT / "data" / "soilgrids"))
 COUNTY = ROOT / "data" / "predictors" / "county_latlon.csv"
 OUT = ROOT / "data" / "predictors" / "county_soil.csv"
 DEPTH = "0-5cm"  # 表层:地膜降解主要发生在表层

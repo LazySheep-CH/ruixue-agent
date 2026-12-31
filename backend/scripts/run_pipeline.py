@@ -1,15 +1,14 @@
-"""全量过管道:mineru-out → parse → clean → dedup → metadata → quality → chunk → 落盘。
+"""清洗、去重并分块 MinerU 解析结果，按需写入 PostgreSQL。"""
 
-不做 embedding(那步贵,留到 Milvus 一次做对)。几分钟就能跑完,拿到真实统计。
-
-用法: uv run python scripts/run_pipeline.py
-"""
-
+import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
 from pathlib import Path
+
+from sqlalchemy.orm import Session
 
 from ruixue_agent.ingestion.cache import FAILED, save_chunks, save_document
 from ruixue_agent.ingestion.parsers.mineru_parser import (
@@ -21,11 +20,13 @@ from ruixue_agent.ingestion.stages.clean import clean_document
 from ruixue_agent.ingestion.stages.dedup import dedup_documents
 from ruixue_agent.ingestion.stages.metadata import extract_metadata
 from ruixue_agent.ingestion.stages.quality import assess_quality
+from ruixue_agent.persistence.engine import get_engine
+from ruixue_agent.persistence.repository import PgRepository
 
 sys.stdout.reconfigure(encoding="utf-8")  # Windows 控制台默认 GBK,不改打不出中文
 
 PROJ = Path(__file__).resolve().parent.parent
-MINERU_OUT = Path("D:/LLM_RuiXue/mineru-out")
+MINERU_OUT = Path(os.getenv("MINERU_OUT", PROJ / "mineru-out"))
 
 
 def load_manifest() -> dict[str, dict]:
@@ -36,6 +37,13 @@ def load_manifest() -> dict[str, dict]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--write-db", action="store_true", help="同时将通过质量检查的文档和分块写入 PostgreSQL"
+    )
+    args = parser.parse_args()
+    if not MINERU_OUT.is_dir():
+        parser.error(f"找不到 MinerU 输出目录 {MINERU_OUT}")
     t0 = time.time()
     manifest = load_manifest()
 
@@ -56,7 +64,7 @@ def main() -> None:
                 miss += 1
                 continue
             doc = parse_content_list(
-                json.load(open(p, encoding="utf-8")),
+                json.loads(p.read_text(encoding="utf-8")),
                 {
                     "document_id": row["document_id"],
                     "original_filename": row["original_filename"],
@@ -98,6 +106,11 @@ def main() -> None:
         save_document(doc)
         chunks = chunk_document(doc)
         save_chunks(doc.document_id, chunks)
+        if args.write_db:
+            with Session(get_engine()) as session, session.begin():
+                repo = PgRepository(session)
+                repo.save_document(doc)
+                repo.save_chunks(chunks)
         total_chunks += len(chunks)
         n_parent += sum(1 for c in chunks if c.parent_id is None)
         n_child += sum(1 for c in chunks if c.parent_id)
@@ -109,20 +122,20 @@ def main() -> None:
     print(f"  解析出 Document      : {len(docs)}")
     print(f"  - 近似重复丢弃        : {len(dropped)}")
     print(f"  - 质量不合格          : {len(failed)}")
-    print(f"  = 入库                : {len(passed)}")
+    print(f"  通过检查              : {len(passed)}")
     print(f"  产出 chunk            : {total_chunks}(子块 {n_child} 个要 embedding)")
 
-    print(f"\n元数据覆盖率(入库的 {len(passed)} 篇)")
+    print(f"\n元数据覆盖率( {len(passed)} 篇)")
     for k in ("title", "year", "doi", "keywords", "abstract"):
         got = sum(1 for d in passed if d.meta.get(k))
         print(f"  {k:9}: {got:4}/{len(passed)} = {got / max(len(passed), 1) * 100:5.1f}%")
 
     if UNKNOWN_TYPES:
-        print("\n注意:遇到未知元素类型(已丢弃,但记了账 —— 别让新类型被静默吞掉)")
+        print("\n已跳过的未知元素类型")
         for k, v in UNKNOWN_TYPES.most_common():
             print(f"  {k:12}: {v}")
 
-    print("\n质量门禁毙掉的原因")
+    print("\n未通过质量检查的原因")
     reasons = Counter()
     for doc in failed:
         for k, v in assess_quality(doc)["checks"].items():

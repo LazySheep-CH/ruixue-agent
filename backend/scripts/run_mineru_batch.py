@@ -1,15 +1,4 @@
-"""批量跑 MinerU:data/raw 的 PDF → D:/LLM_RuiXue/mineru-out/<类别>/<document_id>/auto/
-
-设计要点:
-  · 用 document_id(16字符)做临时硬链接名喂给 MinerU
-      → 输出目录名 = document_id(短路径,绕开 Windows 260 上限;且天然对回 manifest)
-  · 硬链接零拷贝(同盘 NTFS),不多占 4GB
-  · 分批调用(模型每批只加载一次;单篇一次会反复加载,极慢)
-  · 断点续跑:已有输出的跳过 → 中断了直接再跑一次即可
-  · 打印进度 / 速度 / 预计剩余时间
-
-用法: uv run python scripts/run_mineru_batch.py
-"""
+"""按类别分批解析 PDF，重跑时跳过已有解析结果的文档。"""
 
 import argparse
 import json
@@ -24,9 +13,8 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8")
 
 PROJ = Path(__file__).resolve().parent.parent
-MINERU = Path(r"D:/LLM_RuiXue/mineru-tool/.venv/Scripts/mineru.exe")
-OUT_ROOT = Path(r"D:/LLM_RuiXue/mineru-out")
-TMP_ROOT = Path(r"D:/LLM_RuiXue/_mineru_tmp")  # 必须和 data/raw 同盘(D:),硬链接才成立
+OUT_ROOT = Path(os.getenv("MINERU_OUT", PROJ / "mineru-out"))
+TMP_ROOT = PROJ / "data" / "raw"
 BATCH = 40
 
 
@@ -34,7 +22,7 @@ def load_id_map() -> dict[str, str]:
     """从 raw_manifest 读 {sanitized_filename: document_id}。"""
     mf = PROJ / "data" / "raw" / "raw_manifest.jsonl"
     rows = [json.loads(line) for line in mf.read_text(encoding="utf-8").splitlines()]
-    return {r["sanitized_filename"]: r["document_id"] for r in rows}
+    return {r["sanitized_filename"]: r["document_id"] for r in rows if not r.get("excluded")}
 
 
 def is_done(out_dir: Path, did: str) -> bool:
@@ -60,18 +48,19 @@ def main() -> None:
         help="auto=让MinerU自己判断(默认);txt=强制文本模式(auto挂死时用它救)",
     )
     ap.add_argument("--batch", type=int, default=BATCH)
+    ap.add_argument("--mineru", default="mineru", help="MinerU 可执行文件路径")
     args = ap.parse_args()
+    if args.batch < 1:
+        ap.error("--batch 必须为正整数")
 
     env = os.environ.copy()
-    env["MINERU_MODEL_SOURCE"] = "huggingface"  # 模型已缓存;走这条是因为国内 modelscope 被代理掐
-    env["HTTP_PROXY"] = env["HTTPS_PROXY"] = "http://127.0.0.1:10808"
+    env.setdefault("MINERU_MODEL_SOURCE", "huggingface")
     env["PYTHONUTF8"] = "1"
 
     id_map = load_id_map()
-    TMP_ROOT.mkdir(parents=True, exist_ok=True)
 
-    # 收集待办:(类别, 源pdf, document_id)
-    todo = []
+    batches = []
+    total = 0
     for cat in ("literature", "standards"):
         out = OUT_ROOT / cat
         out.mkdir(parents=True, exist_ok=True)
@@ -85,26 +74,19 @@ def main() -> None:
             if not is_done(out, did):  # 断点续跑:已有产出就跳过
                 pending.append((cat, p, did))
         print(f"{cat}: 共 {len(pdfs)} 篇,待跑 {len(pending)}")
-        todo += pending
+        total += len(pending)
+        # 每批使用同一个输出目录，不能跨类别。
+        for i in range(0, len(pending), args.batch):
+            batches.append(pending[i : i + args.batch])
 
-    total = len(todo)
     if not total:
-        print("\n全部已完成 ✅")
+        print("\n没有待解析的文档")
         return
     print(f"\n合计待跑 {total} 篇,每批 {args.batch} 篇,method={args.method}。开始…\n")
 
-    # 先按类别分组,再各自分批 —— 一批绝不能跨类别(输出目录不同)。
-    # (曾经的 bug:直接切片会让一批跨两类,过滤后剩下的被无声丢弃。)
-    by_cat: dict[str, list] = {}
-    for cat, pdf, did in todo:
-        by_cat.setdefault(cat, []).append((cat, pdf, did))
-
-    batches = []
-    for cat, items in by_cat.items():
-        for i in range(0, len(items), args.batch):
-            batches.append(items[i : i + args.batch])
-
     t0 = time.time()
+    if not shutil.which(args.mineru):
+        ap.error("未找到 MinerU，请安装或传入 --mineru 路径")
     finished = 0
     for batch in batches:
         cat = batch[0][0]
@@ -113,9 +95,9 @@ def main() -> None:
         try:
             for _, pdf, did in batch:
                 os.link(pdf, tmp / f"{did}.pdf")  # 硬链接:零拷贝 + 短名
-            subprocess.run(
+            result = subprocess.run(
                 [
-                    str(MINERU),
+                    args.mineru,
                     "-p",
                     str(tmp),
                     "-o",
@@ -130,9 +112,10 @@ def main() -> None:
                 env=env,
                 check=False,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,  # MinerU 日志太吵,只看我们的进度
                 timeout=60 * 60,  # 一批最多 1 小时;卡死的不能拖死整个批处理
             )
+            if result.returncode:
+                print(f"MinerU 退出码 {result.returncode}，请检查 {cat} 批次")
         except subprocess.TimeoutExpired:
             print("  注意:该批超时(1小时),跳过继续 —— 未产出的会在下次重跑时重试")
         finally:
@@ -148,7 +131,7 @@ def main() -> None:
             f"{per:.1f}秒/篇 | 预计还需 {fmt(eta)}"
         )
 
-    print(f"\n完成 ✅ 总耗时 {fmt(time.time() - t0)}")
+    print(f"\n处理结束，总耗时 {fmt(time.time() - t0)}")
     print(f"输出:{OUT_ROOT}")
 
 
