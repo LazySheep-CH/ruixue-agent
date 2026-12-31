@@ -55,7 +55,7 @@ class _SlowAgent:
 def client(monkeypatch):
     monkeypatch.setenv("REDIS_URL", REDIS_URL)
     monkeypatch.setattr(auth, "API_KEYS", {_KEY: "alice"})
-    monkeypatch.setattr(main_mod, "_agent", _SlowAgent())
+    monkeypatch.setattr(main_mod.app.state, "agent", _SlowAgent(), raising=False)
     runs._redis.cache_clear()
     yield TestClient(main_mod.app)
     runs._redis.cache_clear()

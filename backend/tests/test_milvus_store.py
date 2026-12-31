@@ -1,18 +1,4 @@
-"""MilvusVectorStore 的规格说明书。
-
-注意:和 numpy 版 VectorStore 的接口不一样,这是刻意的:
-    numpy 版手里握着全部东西(children/parents/vectors),所以 search() 能直接还你 Chunk。
-    Milvus 版只有向量,文本在 PG 里 —— 它根本没有 Chunk 可还。
-    存储拆开了,接口就得跟着变。
-
-    MilvusVectorStore.search()  →  [(chunk_id, 相似度), ...]     只管"哪些块像"
-    PgRepository.get_parents()  →  父块文本                       只管"文本是什么"
-    两者由上层的 Retriever 组合(下一步的事)。
-
-    这不是妥协,是职责分离:向量的事归 Milvus,文本的事归 PG。
-
-跑这些测试要 Milvus 起着(docker compose up -d)。没起就 skip,不是报错。
-"""
+"""Milvus 集成测试。每个用例重建测试集合，连接在模块内复用。"""
 
 from __future__ import annotations
 
@@ -25,14 +11,20 @@ from ruixue_agent.rag.milvus_store import MilvusVectorStore
 _TEST_COLLECTION = "test_chunks_tmp"
 
 
-@pytest.fixture
-def store():
+@pytest.fixture(scope="module")
+def milvus():
     try:
         s = MilvusVectorStore(collection=_TEST_COLLECTION)
         s.client.list_collections()
     except Exception:
         pytest.skip("Milvus 没起(cd docker && docker compose up -d)")
-    s.drop()  # 从干净状态开始 —— 上次跑挂了留下的残留不能影响这次
+    return s
+
+
+@pytest.fixture
+def store(milvus):
+    s = milvus
+    s.drop()
     s.ensure_collection()
     yield s
     s.drop()
